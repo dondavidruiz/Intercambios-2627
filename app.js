@@ -173,8 +173,31 @@
     if (memoriaCompleta(g)) return ' card-completa';
     return '';
   }
-  // Resumen de gestión (solo administradores): devoluciones previstas,
-  // memorias completas y centros cerrados, sobre el total de centros.
+  // Gráfica circular (dona) para el resumen de gestión: dibuja un anillo SVG
+  // relleno hasta "pct" (0-100) y un texto centrado encima, en memoria (sin
+  // ninguna librería externa). colorClass es 'neg' (rojo, dato desfavorable,
+  // p.ej. devoluciones) o 'pos' (verde, dato favorable).
+  function ringChartHTML(opts) {
+    var pct = Math.max(0, Math.min(100, opts.pct));
+    var r = 52, c = 2 * Math.PI * r;
+    var offset = c * (1 - pct / 100);
+    return '<div class="ring-card">'
+      + '<div class="ring-wrap">'
+      + '<svg viewBox="0 0 120 120" aria-hidden="true">'
+      + '<circle class="ring-bg" cx="60" cy="60" r="' + r + '"></circle>'
+      + '<circle class="ring-fg ' + opts.colorClass + '" cx="60" cy="60" r="' + r + '" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + offset.toFixed(1) + '"></circle>'
+      + '</svg>'
+      + '<div class="ring-center"><div class="big">' + esc(opts.big) + '</div><div class="pct">' + Math.round(opts.pct) + '%</div></div>'
+      + '</div>'
+      + '<div class="ring-label">' + esc(opts.label) + '</div>'
+      + '<div class="ring-sub">' + esc(opts.sub) + '</div>'
+      + '</div>';
+  }
+
+  // Resumen de gestión (solo administradores), en formato panel visual con
+  // gráficas circulares: devoluciones previstas (dato negativo: cuanto más se
+  // devuelve, peor), memorias completas y intercambios cerrados (datos
+  // positivos), todo sobre el total de centros / importe concedido.
   function renderGestionResumen() {
     var panel = byId('gestionResumenPanel');
     if (!panel) return;
@@ -188,14 +211,23 @@
       if (memoriaCompleta(g)) memoriasCompletas++;
       if (g.cerrado) cerrados++;
     });
-    var tiles = [
-      { label: "Devoluciones previstas", value: fmtEUR(totalDevolucion), sub: "suma de los importes introducidos" },
-      { label: "Memorias completas", value: memoriasCompletas + " de " + totalCentros, sub: "memoria, económica y listado de alumnos" },
-      { label: "Centros cerrados", value: cerrados + " de " + totalCentros, sub: "ficha bloqueada tras la justificación" }
-    ];
-    byId('gestionResumenRow').innerHTML = tiles.map(function (t) {
-      return '<div class="stat-tile"><div class="label">' + t.label + '</div><div class="value">' + t.value + '</div><div class="sub">' + t.sub + '</div></div>';
-    }).join('');
+    var pctDevolucion = totalImporte > 0 ? (totalDevolucion / totalImporte * 100) : 0;
+    var pctMemorias = totalCentros > 0 ? (memoriasCompletas / totalCentros * 100) : 0;
+    var pctCerrados = totalCentros > 0 ? (cerrados / totalCentros * 100) : 0;
+
+    byId('gestionResumenRow').innerHTML =
+      ringChartHTML({
+        pct: pctDevolucion, colorClass: 'neg', big: fmtEUR(totalDevolucion),
+        label: 'Devoluciones previstas', sub: Math.round(pctDevolucion) + '% del importe total concedido'
+      })
+      + ringChartHTML({
+        pct: pctMemorias, colorClass: 'pos', big: memoriasCompletas + ' de ' + totalCentros,
+        label: 'Memorias completas', sub: 'memoria, económica y listado de alumnos'
+      })
+      + ringChartHTML({
+        pct: pctCerrados, colorClass: 'pos', big: cerrados + ' de ' + totalCentros,
+        label: 'Intercambios cerrados', sub: 'ficha bloqueada tras la justificación'
+      });
   }
 
   // ---------------------------------------------------------------------
@@ -258,7 +290,10 @@
   // ---------------------------------------------------------------------
   // Filtros y listado de fichas
   // ---------------------------------------------------------------------
-  var state = { tipo: 'todos', provincia: 'todas', pais: 'todos', q: '', sort: 'alfabetico', estado: 'todos', incidencia: 'todas' };
+  // state.incidencia: '' = sin filtro (se ven todos los centros, tengan o no
+  // incidencias). 'todas' = solo centros que han tenido alguna incidencia
+  // (leída/gestionada o no). 'sinLeer' / 'sinResolver': ver más abajo.
+  var state = { tipo: 'todos', provincia: 'todas', pais: 'todos', q: '', sort: 'alfabetico', estado: 'todos', incidencia: '' };
   var currentList = CENTROS.slice();
 
   function setupFilterControls() {
@@ -284,8 +319,11 @@
     });
     byId('incidenciaToggle').addEventListener('click', function (e) {
       var btn = e.target.closest('button'); if (!btn) return;
-      state.incidencia = btn.getAttribute('data-incidencia');
-      Array.from(this.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b === btn); });
+      var val = btn.getAttribute('data-incidencia');
+      // Si se pulsa el botón ya activo, se desactiva el filtro (vuelven a verse
+      // todos los centros); si no, se activa ese filtro en concreto.
+      state.incidencia = (state.incidencia === val) ? '' : val;
+      Array.from(this.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-incidencia') === state.incidencia); });
       applyFilters();
     });
     byId('unreadWarning').addEventListener('click', function () { setIncidenciaFilter('sinLeer'); });
@@ -295,7 +333,7 @@
     provinciaSelect.addEventListener('change', function (e) { state.provincia = e.target.value; applyFilters(); });
     paisSelect.addEventListener('change', function (e) { state.pais = e.target.value; applyFilters(); });
     byId('sortSelect').addEventListener('change', function (e) { state.sort = e.target.value; applyFilters(); });
-    byId('searchInput').addEventListener('input', function (e) { state.q = e.target.value; applyFilters(); });
+       byId('searchInput').addEventListener('input', function (e) { state.q = e.target.value; applyFilters(); });
   }
 
   // Aplica el filtro de incidencias (desde el desplegable o al pulsar un aviso)
@@ -316,18 +354,21 @@
       if (state.provincia !== 'todas' && c.p !== state.provincia) return false;
       if (state.pais !== 'todos' && !c.d.some(function (pair) { return pair[0] === state.pais; })) return false;
       if (q && normalize(c.n).indexOf(q) === -1 && normalize(c.c).indexOf(q) === -1) return false;
-      if (isAdmin && (state.estado !== 'todos' || state.incidencia !== 'todas')) {
+      if (isAdmin && (state.estado !== 'todos' || state.incidencia)) {
         var g = getGestion(c.c);
         if (state.estado !== 'todos') {
           var matchEstado = c.d.some(function (pair) { return estadoDestino(g.destinos[pair[0]]) === state.estado; });
           if (!matchEstado) return false;
         }
+        // "todas" ahora es un filtro más (no la ausencia de filtro): solo deja ver
+        // centros que tienen alguna incidencia registrada, esté o no resuelta.
+        if (state.incidencia === 'todas' && !(g.incidencias && g.incidencias.length)) return false;
         if (state.incidencia === 'sinLeer' && !g.incidencias.some(function (inc) { return !inc.leida; })) return false;
         if (state.incidencia === 'sinResolver' && !g.incidencias.some(function (inc) { return !inc.gestionada; })) return false;
       }
       return true;
     });
-       list.sort(function (a, b) {
+    list.sort(function (a, b) {
       if (state.sort === 'importe') return b.im - a.im;
       if (state.sort === 'alumnos') return alumnosTotal(b) - alumnosTotal(a);
       if (state.sort === 'puntuacion') return b.pt - a.pt;
@@ -475,11 +516,11 @@
       // Sin sesión no hay fechas ni incidencias que consultar: se resetean los
       // filtros que dependen de ellas para que no quede uno "escondido" activo.
       state.estado = 'todos';
-      state.incidencia = 'todas';
+      state.incidencia = '';
       var estadoToggle = byId('estadoToggle');
       Array.from(estadoToggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-estado') === 'todos'); });
       var incidenciaToggle = byId('incidenciaToggle');
-      Array.from(incidenciaToggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-incidencia') === 'todas'); });
+      Array.from(incidenciaToggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-incidencia') === state.incidencia); });
     }
     applyFilters();
   });
@@ -627,7 +668,7 @@
     byId('fMemoriaCheck').checked = !!g.memoriaIntercambio.entregada;
     byId('fMemoriaFecha').value = g.memoriaIntercambio.fecha || '';
     byId('fApuntesCheck').checked = !!g.memoriaEconomica.apuntes.ok;
-    byId('fApuntesFecha').value = g.memoriaEconomica.apuntes.fecha || '';
+       byId('fApuntesFecha').value = g.memoriaEconomica.apuntes.fecha || '';
     byId('fListadoCheck').checked = !!g.memoriaEconomica.listado.ok;
     byId('fListadoFecha').value = g.memoriaEconomica.listado.fecha || '';
     byId('fListadoAlumnosCheck').checked = !!g.listadoAlumnos.ok;
@@ -657,7 +698,7 @@
   // Bloquea o desbloquea todos los campos editables de la ficha salvo el
   // propio check "Cerrado" y "Actualizado por" (necesarios para poder
   // reabrirla: desmarcar, firmar con el nombre y guardar).
-   function setFichaLocked(locked) {
+  function setFichaLocked(locked) {
     var modalBody = document.querySelector('#fichaForm .modal-body');
     if (!modalBody) return;
     var controls = modalBody.querySelectorAll('input, textarea, button');
