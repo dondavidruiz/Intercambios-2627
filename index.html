@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gestión de Intercambios 26/27 · David Ruiz</title>
-<link rel="stylesheet" href="style.css?v=6">
+<title>Gestión de Intercambios 26/27 · CRFPTIC</title>
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
 <div class="masthead">
   <div class="masthead-inner">
     <div class="masthead-text">
-      <div class="eyebrow">David Ruiz · Programa de Intercambios Escolares · Curso 2026/2027</div>
-      <h1>Gestión de intercambios Escolares JCYL</h1>
+      <div class="eyebrow">CRFPTIC · Programa de Intercambios Escolares · Curso 2026/2027</div>
+      <h1>Gestión de intercambios con financiación aprobada</h1>
       <p class="subtitle">Consulta y filtra los centros públicos y concertados de Castilla y León con subvención concedida. Los datos de gestión de cada centro (coordinador, fechas, memorias, incidencias) solo pueden abrirse y editarse con la clave de administrador.</p>
     </div>
     <div class="admin-box">
@@ -51,10 +51,15 @@
         <div id="splitCharts"></div>
       </div>
     </div>
+    <div class="panel" id="gestionResumenPanel" hidden style="margin-top:14px;">
+      <div class="section-note" style="margin-bottom:10px;">Resumen de gestión (solo administradores)</div>
+      <div class="gestion-stats-row" id="gestionResumenRow"></div>
+    </div>
   </section>
 
   <section>
-    <div class="unread-warning" id="unreadWarning" hidden></div>
+    <div class="unread-warning" id="unreadWarning" hidden tabindex="0" role="button"></div>
+    <div class="unread-warning unresolved-warning" id="unresolvedWarning" hidden tabindex="0" role="button"></div>
     <div class="section-head">
       <div class="section-title">Centros con intercambio aprobado</div>
     </div>
@@ -69,6 +74,11 @@
         <button data-estado="todos" class="active" type="button">Cualquier estado</button>
         <button data-estado="alli" type="button">🟢 Españoles allí</button>
         <button data-estado="aqui" type="button">🔴 Extranjeros aquí</button>
+      </div>
+      <div class="tipo-toggle incidencia-toggle" id="incidenciaToggle" hidden>
+        <button data-incidencia="todas" class="active" type="button">Todas las incidencias</button>
+        <button data-incidencia="sinLeer" type="button">🔴 Sin leer</button>
+        <button data-incidencia="sinResolver" type="button">🟡 Sin resolver</button>
       </div>
       <select id="provinciaSelect" aria-label="Filtrar por provincia"><option value="todas">Todas las provincias</option></select>
       <select id="paisSelect" aria-label="Filtrar por país de destino"><option value="todos">Todos los destinos</option></select>
@@ -183,6 +193,12 @@
         </div>
 
         <fieldset class="fieldset">
+          <legend>Listado de Alumnos</legend>
+          <div class="check-row"><input type="checkbox" id="fListadoAlumnosCheck"><label for="fListadoAlumnosCheck">Entregado</label></div>
+          <div class="field" style="margin-top:8px; max-width:220px;"><label for="fListadoAlumnosFecha">Fecha de entrega</label><input type="date" id="fListadoAlumnosFecha"></div>
+        </fieldset>
+
+        <fieldset class="fieldset">
           <legend>Devolución</legend>
           <div style="display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap;">
             <div class="field" style="max-width:160px;">
@@ -210,6 +226,11 @@
           <label for="fActualizadoPor">Actualizado por</label>
           <input type="text" id="fActualizadoPor" placeholder="Tu nombre" required>
         </div>
+
+        <div class="check-row" id="fCerradoRow" style="border:1px solid var(--border); border-radius:10px; padding:11px 14px;">
+          <input type="checkbox" id="fCerradoCheck"><label for="fCerradoCheck">Cerrado</label>
+        </div>
+        <div class="field-hint" id="fCerradoHint" hidden>Esta ficha está cerrada: todos los campos quedan bloqueados. Desmarca "Cerrado" y guarda para volver a editarla.</div>
 
         <div id="fichaMsg" hidden></div>
       </div>
@@ -239,9 +260,11 @@
         <label><input type="checkbox" id="colFechas" checked> Fechas en destino y en CyL</label>
         <label><input type="checkbox" id="colMemoriaIntercambio" checked> Memoria de intercambio</label>
         <label><input type="checkbox" id="colMemoriaEconomica" checked> Memoria económica</label>
+        <label><input type="checkbox" id="colListadoAlumnos" checked> Listado de alumnos</label>
         <label><input type="checkbox" id="colDevolucion" checked> Devolución</label>
         <label><input type="checkbox" id="colSeguimiento" checked> Seguimiento (fecha, autor y texto de cada evento)</label>
         <label><input type="checkbox" id="colIncidencias" checked> Incidencias (fecha, autor, estado y texto de cada una)</label>
+        <label><input type="checkbox" id="colCerrado" checked> Cerrado</label>
       </div>
     </div>
     <div class="modal-actions">
@@ -263,6 +286,6 @@
 
 <script src="firebase-config.js?v=4"></script>
 <script src="data.js?v=3"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
