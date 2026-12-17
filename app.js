@@ -47,9 +47,11 @@
         apuntes: { ok: false, fecha: '' },
         listado: { ok: false, fecha: '' }
       },
+      listadoAlumnos: { ok: false, fecha: '' },
       devolucion: { importe: '', solicitada: false, hecha: false },
       incidencias: [],
       seguimiento: [],
+      cerrado: false,
       actualizadoEn: null,
       actualizadoPor: ''
     };
@@ -110,10 +112,17 @@
         listado: Object.assign({}, base.memoriaEconomica.listado, (g.memoriaEconomica || {}).listado || {})
       },
       devolucion: Object.assign({}, base.devolucion, g.devolucion || {}),
+      listadoAlumnos: Object.assign({}, base.listadoAlumnos, g.listadoAlumnos || {}),
       destinos: g.destinos || {},
       incidencias: normalizeIncidencias(g.incidencias),
       seguimiento: normalizeSeguimiento(g.seguimiento)
     });
+  }
+  // ¿Tiene el centro las tres justificaciones obligatorias marcadas?
+  // (memoria de intercambio, memoria económica completa, y listado de alumnos)
+  function memoriaCompleta(g) {
+    var econOk = g.memoriaEconomica.apuntes.ok && g.memoriaEconomica.listado.ok;
+    return !!(g.memoriaIntercambio.entregada && econOk && g.listadoAlumnos.ok);
   }
   // Nº total de incidencias sin marcar como "leída" en todos los centros
   // (solo tiene sentido para un administrador, que es quien ve estos datos).
@@ -125,6 +134,16 @@
     });
     return total;
   }
+  // Nº total de incidencias sin marcar como "gestionada" (incluye las que
+  // tampoco están leídas: una incidencia sin leer también está sin resolver).
+  function countIncidenciasSinResolver() {
+    if (!isAdmin) return 0;
+    var total = 0;
+    CENTROS.forEach(function (c) {
+      total += getGestion(c.c).incidencias.filter(function (inc) { return !inc.gestionada; }).length;
+    });
+    return total;
+  }
   function renderUnreadWarning() {
     var box = byId('unreadWarning');
     if (!box) return;
@@ -132,6 +151,51 @@
     if (!isAdmin || n === 0) { box.hidden = true; return; }
     box.textContent = n === 1 ? '⚠ ¡1 incidencia sin leer!' : '⚠ ¡' + n + ' incidencias sin leer!';
     box.hidden = false;
+  }
+  function renderUnresolvedWarning() {
+    var box = byId('unresolvedWarning');
+    if (!box) return;
+    var n = countIncidenciasSinResolver();
+    if (!isAdmin || n === 0) { box.hidden = true; return; }
+    box.textContent = n === 1 ? '⚠ ¡1 incidencia sin resolver!' : '⚠ ¡' + n + ' incidencias sin resolver!';
+    box.hidden = false;
+  }
+  // Color de fondo de la tarjeta según el estado de gestión del centro.
+  // Prioridad: Cerrado (gris) > incidencias sin leer (rojo) >
+  // incidencias sin resolver (amarillo) > memoria completa (verde) > normal.
+  function cardStatusClass(centro) {
+    if (!isAdmin) return '';
+    var g = getGestion(centro.c);
+    if (g.cerrado) return ' card-cerrado';
+    var incs = g.incidencias || [];
+    if (incs.some(function (inc) { return !inc.leida; })) return ' card-sinleer';
+    if (incs.some(function (inc) { return !inc.gestionada; })) return ' card-sinresolver';
+    if (memoriaCompleta(g)) return ' card-completa';
+    return '';
+  }
+  // Resumen de gestión (solo administradores): devoluciones previstas,
+  // memorias completas y centros cerrados, sobre el total de centros.
+  function renderGestionResumen() {
+    var panel = byId('gestionResumenPanel');
+    if (!panel) return;
+    if (!isAdmin) { panel.hidden = true; return; }
+    panel.hidden = false;
+    var totalDevolucion = 0, memoriasCompletas = 0, cerrados = 0;
+    CENTROS.forEach(function (c) {
+      var g = getGestion(c.c);
+      var importe = parseFloat(g.devolucion.importe);
+      if (!isNaN(importe)) totalDevolucion += importe;
+      if (memoriaCompleta(g)) memoriasCompletas++;
+      if (g.cerrado) cerrados++;
+    });
+    var tiles = [
+      { label: "Devoluciones previstas", value: fmtEUR(totalDevolucion), sub: "suma de los importes introducidos" },
+      { label: "Memorias completas", value: memoriasCompletas + " de " + totalCentros, sub: "memoria, económica y listado de alumnos" },
+      { label: "Centros cerrados", value: cerrados + " de " + totalCentros, sub: "ficha bloqueada tras la justificación" }
+    ];
+    byId('gestionResumenRow').innerHTML = tiles.map(function (t) {
+      return '<div class="stat-tile"><div class="label">' + t.label + '</div><div class="value">' + t.value + '</div><div class="sub">' + t.sub + '</div></div>';
+    }).join('');
   }
 
   // ---------------------------------------------------------------------
@@ -194,7 +258,7 @@
   // ---------------------------------------------------------------------
   // Filtros y listado de fichas
   // ---------------------------------------------------------------------
-  var state = { tipo: 'todos', provincia: 'todas', pais: 'todos', q: '', sort: 'alfabetico', estado: 'todos' };
+  var state = { tipo: 'todos', provincia: 'todas', pais: 'todos', q: '', sort: 'alfabetico', estado: 'todos', incidencia: 'todas' };
   var currentList = CENTROS.slice();
 
   function setupFilterControls() {
@@ -218,10 +282,31 @@
       Array.from(this.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b === btn); });
       applyFilters();
     });
+    byId('incidenciaToggle').addEventListener('click', function (e) {
+      var btn = e.target.closest('button'); if (!btn) return;
+      state.incidencia = btn.getAttribute('data-incidencia');
+      Array.from(this.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b === btn); });
+      applyFilters();
+    });
+    byId('unreadWarning').addEventListener('click', function () { setIncidenciaFilter('sinLeer'); });
+    byId('unreadWarning').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIncidenciaFilter('sinLeer'); } });
+    byId('unresolvedWarning').addEventListener('click', function () { setIncidenciaFilter('sinResolver'); });
+    byId('unresolvedWarning').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIncidenciaFilter('sinResolver'); } });
     provinciaSelect.addEventListener('change', function (e) { state.provincia = e.target.value; applyFilters(); });
     paisSelect.addEventListener('change', function (e) { state.pais = e.target.value; applyFilters(); });
     byId('sortSelect').addEventListener('change', function (e) { state.sort = e.target.value; applyFilters(); });
     byId('searchInput').addEventListener('input', function (e) { state.q = e.target.value; applyFilters(); });
+  }
+
+  // Aplica el filtro de incidencias (desde el desplegable o al pulsar un aviso)
+  // y refresca el listado, dejando el resto de filtros tal como estaban.
+  function setIncidenciaFilter(val) {
+    state.incidencia = val;
+    var toggle = byId('incidenciaToggle');
+    Array.from(toggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-incidencia') === val); });
+    applyFilters();
+    var grid = byId('cardsGrid');
+    if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function applyFilters() {
@@ -231,14 +316,18 @@
       if (state.provincia !== 'todas' && c.p !== state.provincia) return false;
       if (state.pais !== 'todos' && !c.d.some(function (pair) { return pair[0] === state.pais; })) return false;
       if (q && normalize(c.n).indexOf(q) === -1 && normalize(c.c).indexOf(q) === -1) return false;
-      if (state.estado !== 'todos' && isAdmin) {
+      if (isAdmin && (state.estado !== 'todos' || state.incidencia !== 'todas')) {
         var g = getGestion(c.c);
-        var match = c.d.some(function (pair) { return estadoDestino(g.destinos[pair[0]]) === state.estado; });
-        if (!match) return false;
+        if (state.estado !== 'todos') {
+          var matchEstado = c.d.some(function (pair) { return estadoDestino(g.destinos[pair[0]]) === state.estado; });
+          if (!matchEstado) return false;
+        }
+        if (state.incidencia === 'sinLeer' && !g.incidencias.some(function (inc) { return !inc.leida; })) return false;
+        if (state.incidencia === 'sinResolver' && !g.incidencias.some(function (inc) { return !inc.gestionada; })) return false;
       }
       return true;
     });
-    list.sort(function (a, b) {
+       list.sort(function (a, b) {
       if (state.sort === 'importe') return b.im - a.im;
       if (state.sort === 'alumnos') return alumnosTotal(b) - alumnosTotal(a);
       if (state.sort === 'puntuacion') return b.pt - a.pt;
@@ -247,6 +336,8 @@
     currentList = list;
     renderCards(list);
     renderUnreadWarning();
+    renderUnresolvedWarning();
+    renderGestionResumen();
   }
 
   function gestionBadgesHTML(centro) {
@@ -278,7 +369,7 @@
       var badgeClass = c.tipo === 'publico' ? 'publico' : 'concertado';
       var badgeText = c.tipo === 'publico' ? 'Público' : 'Concertado';
       var g = isAdmin ? getGestion(c.c) : null;
-             var destinosHTML = c.d.map(function (pair) {
+      var destinosHTML = c.d.map(function (pair) {
         var isMatch = state.pais !== 'todos' && pair[0] === state.pais;
         var estado = g ? estadoDestino(g.destinos[pair[0]]) : null;
         var rowClass = 'dest-row' + (isMatch ? ' match' : '') + (estado ? ' status-' + estado : '');
@@ -292,7 +383,7 @@
           + fraseHTML
           + '</div>';
       }).join('');
-      return '<button type="button" class="card" data-codigo="' + c.c + '">'
+      return '<button type="button" class="card' + cardStatusClass(c) + '" data-codigo="' + c.c + '">'
         + '<div class="card-head"><div class="card-title">' + esc(c.n) + '</div><div class="badge ' + badgeClass + '">' + badgeText + '</div></div>'
         + '<div class="card-meta"><span>' + esc(c.p) + '</span><span class="mono">Código ' + c.c + '</span></div>'
         + '<div class="card-stats">'
@@ -373,6 +464,7 @@
     byId('adminSignedIn').hidden = !isAdmin;
     byId('downloadBtn').hidden = !isAdmin;
     byId('estadoToggle').hidden = !isAdmin;
+    byId('incidenciaToggle').hidden = !isAdmin;
     if (isAdmin) {
       subscribeGestion();
     } else {
@@ -380,11 +472,14 @@
       gestionData = {};
       closeFichaModal();
       closeDownloadModal();
-      // Sin sesión no hay fechas que consultar: se resetea el filtro para que
-      // no quede "escondido" un filtro activo que ya no se puede ver ni tocar.
+      // Sin sesión no hay fechas ni incidencias que consultar: se resetean los
+      // filtros que dependen de ellas para que no quede uno "escondido" activo.
       state.estado = 'todos';
+      state.incidencia = 'todas';
       var estadoToggle = byId('estadoToggle');
       Array.from(estadoToggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-estado') === 'todos'); });
+      var incidenciaToggle = byId('incidenciaToggle');
+      Array.from(incidenciaToggle.querySelectorAll('button')).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-incidencia') === 'todas'); });
     }
     applyFilters();
   });
@@ -535,6 +630,8 @@
     byId('fApuntesFecha').value = g.memoriaEconomica.apuntes.fecha || '';
     byId('fListadoCheck').checked = !!g.memoriaEconomica.listado.ok;
     byId('fListadoFecha').value = g.memoriaEconomica.listado.fecha || '';
+    byId('fListadoAlumnosCheck').checked = !!g.listadoAlumnos.ok;
+    byId('fListadoAlumnosFecha').value = g.listadoAlumnos.fecha || '';
     byId('fDevolucionImporte').value = g.devolucion.importe || '';
     byId('fDevolucionSolicitada').checked = !!g.devolucion.solicitada;
     byId('fDevolucionHecha').checked = !!g.devolucion.hecha;
@@ -551,14 +648,32 @@
     var nombreGuardado = ''; try { nombreGuardado = sessionStorage.getItem('adminDisplayName') || ''; } catch (e) {}
     byId('fActualizadoPor').value = nombreGuardado;
 
+    byId('fCerradoCheck').checked = !!g.cerrado;
+    setFichaLocked(!!g.cerrado);
+
     byId('fichaOverlay').hidden = false;
+  }
+
+  // Bloquea o desbloquea todos los campos editables de la ficha salvo el
+  // propio check "Cerrado" y "Actualizado por" (necesarios para poder
+  // reabrirla: desmarcar, firmar con el nombre y guardar).
+   function setFichaLocked(locked) {
+    var modalBody = document.querySelector('#fichaForm .modal-body');
+    if (!modalBody) return;
+    var controls = modalBody.querySelectorAll('input, textarea, button');
+    controls.forEach(function (el) {
+      if (el.id === 'fActualizadoPor' || el.id === 'fCerradoCheck') return;
+      el.disabled = locked;
+    });
+    var hint = byId('fCerradoHint');
+    if (hint) hint.hidden = !locked;
   }
 
   function refreshOpenFicha() {
     // Si otro administrador ha guardado cambios mientras esta ficha estaba abierta,
     // no pisamos lo que se está escribiendo: solo mostramos aviso.
     if (fichaCodigoActual) {
-             var hint = byId('fichaConcurrenteAviso');
+      var hint = byId('fichaConcurrenteAviso');
       if (hint) hint.hidden = false;
     }
   }
@@ -568,6 +683,7 @@
     fichaCodigoActual = null;
     fichaIncidenciasActual = [];
     fichaSeguimientoActual = [];
+    setFichaLocked(false);
     var hint = byId('fichaConcurrenteAviso'); if (hint) hint.hidden = true;
   }
 
@@ -640,6 +756,10 @@
       renderSeguimientoList();
     });
 
+    byId('fCerradoCheck').addEventListener('change', function () {
+      setFichaLocked(this.checked);
+    });
+
     byId('fichaForm').addEventListener('submit', function (e) {
       e.preventDefault();
       if (!fichaCodigoActual) return;
@@ -673,6 +793,10 @@
           apuntes: { ok: byId('fApuntesCheck').checked, fecha: byId('fApuntesFecha').value },
           listado: { ok: byId('fListadoCheck').checked, fecha: byId('fListadoFecha').value }
         },
+        listadoAlumnos: {
+          ok: byId('fListadoAlumnosCheck').checked,
+          fecha: byId('fListadoAlumnosFecha').value
+        },
         devolucion: {
           importe: byId('fDevolucionImporte').value,
           solicitada: byId('fDevolucionSolicitada').checked,
@@ -680,6 +804,7 @@
         },
         incidencias: readIncidenciasFromDOM(),
         seguimiento: readSeguimientoFromDOM(),
+        cerrado: byId('fCerradoCheck').checked,
         actualizadoEn: firebase.firestore.FieldValue.serverTimestamp(),
         actualizadoPor: nombreAdmin
       };
@@ -725,9 +850,11 @@
       fechas: chk('colFechas'),
       memoriaIntercambio: chk('colMemoriaIntercambio'),
       memoriaEconomica: chk('colMemoriaEconomica'),
+      listadoAlumnos: chk('colListadoAlumnos'),
       devolucion: chk('colDevolucion'),
       seguimiento: chk('colSeguimiento'),
-      incidencias: chk('colIncidencias')
+      incidencias: chk('colIncidencias'),
+      cerrado: chk('colCerrado')
     };
     var rows = currentList.map(function (c) {
       var g = getGestion(c.c);
@@ -770,6 +897,10 @@
         row["Devolución · Solicitada"] = g.devolucion.solicitada ? 'Sí' : 'No';
         row["Devolución · Hecha"] = g.devolucion.hecha ? 'Sí' : 'No';
       }
+      if (cols.listadoAlumnos) {
+        row["Listado de alumnos"] = g.listadoAlumnos.ok ? 'Entregado' : 'Pendiente';
+        row["Listado de alumnos · Fecha"] = g.listadoAlumnos.fecha || '';
+      }
       if (cols.seguimiento) {
         row["Seguimiento"] = (g.seguimiento || []).map(function (ev) {
           return '[' + fmtFechaCorta(ev.fecha) + (ev.autor ? ' · ' + ev.autor : '') + '] ' + ev.texto;
@@ -781,6 +912,9 @@
           if (inc.gestionada) estado += ', gestionada';
           return '[' + fmtFechaCorta(inc.fecha) + (inc.autor ? ' · ' + inc.autor : '') + ' · ' + estado + '] ' + inc.texto;
         }).join(' | ');
+      }
+      if (cols.cerrado) {
+        row["Cerrado"] = g.cerrado ? 'Sí' : 'No';
       }
       return row;
     });
